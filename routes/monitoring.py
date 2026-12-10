@@ -273,7 +273,8 @@ def view_monitoring_trends():
         unknown_tag_rate, error = monitoring_stats_service.get_unknown_tag_rate_trend(conn, request.args)
         if error:
             return error
-        rfid_response_timing, error = monitoring_stats_service.get_rfid_response_timing(conn, request.args)
+        # row_limit=None: the Trends table paginates in the browser, so it needs every event in range
+        rfid_response_timing, error = monitoring_stats_service.get_rfid_response_timing(conn, request.args, row_limit=None)
         if error:
             return error
     finally:
