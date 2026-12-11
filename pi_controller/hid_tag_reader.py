@@ -28,14 +28,43 @@ logger = logging.getLogger(__name__)
 # hex strings, so this is the only alphabet actually needed. Extend if a
 # different Read Type / output format is configured on the reader.
 _KEYCODE_CHARS = {
-    "KEY_0": "0", "KEY_1": "1", "KEY_2": "2", "KEY_3": "3", "KEY_4": "4",
-    "KEY_5": "5", "KEY_6": "6", "KEY_7": "7", "KEY_8": "8", "KEY_9": "9",
-    "KEY_A": "A", "KEY_B": "B", "KEY_C": "C", "KEY_D": "D", "KEY_E": "E",
-    "KEY_F": "F", "KEY_G": "G", "KEY_H": "H", "KEY_I": "I", "KEY_J": "J",
-    "KEY_K": "K", "KEY_L": "L", "KEY_M": "M", "KEY_N": "N", "KEY_O": "O",
-    "KEY_P": "P", "KEY_Q": "Q", "KEY_R": "R", "KEY_S": "S", "KEY_T": "T",
-    "KEY_U": "U", "KEY_V": "V", "KEY_W": "W", "KEY_X": "X", "KEY_Y": "Y",
-    "KEY_Z": "Z", "KEY_MINUS": "-",
+    "KEY_0": "0",
+    "KEY_1": "1",
+    "KEY_2": "2",
+    "KEY_3": "3",
+    "KEY_4": "4",
+    "KEY_5": "5",
+    "KEY_6": "6",
+    "KEY_7": "7",
+    "KEY_8": "8",
+    "KEY_9": "9",
+    "KEY_A": "A",
+    "KEY_B": "B",
+    "KEY_C": "C",
+    "KEY_D": "D",
+    "KEY_E": "E",
+    "KEY_F": "F",
+    "KEY_G": "G",
+    "KEY_H": "H",
+    "KEY_I": "I",
+    "KEY_J": "J",
+    "KEY_K": "K",
+    "KEY_L": "L",
+    "KEY_M": "M",
+    "KEY_N": "N",
+    "KEY_O": "O",
+    "KEY_P": "P",
+    "KEY_Q": "Q",
+    "KEY_R": "R",
+    "KEY_S": "S",
+    "KEY_T": "T",
+    "KEY_U": "U",
+    "KEY_V": "V",
+    "KEY_W": "W",
+    "KEY_X": "X",
+    "KEY_Y": "Y",
+    "KEY_Z": "Z",
+    "KEY_MINUS": "-",
 }
 
 
@@ -101,7 +130,9 @@ def read_tags(on_tag):
         # function is ever called directly, bypassing that gate. Matches
         # dual_reader.py's documented contract: a read_tags() that returns
         # unexpectedly just triggers a re-probe, not a crash.
-        logger.error("evdev isn't available on this platform - the USB transport can't run here.")
+        logger.error(
+            "evdev isn't available on this platform - the USB transport can't run here."
+        )
         return
 
     buffer = []
@@ -120,7 +151,7 @@ def read_tags(on_tag):
                         if buffer:
                             tag_id = "".join(buffer)
                             buffer.clear()
-                            on_tag(tag_id)
+                            on_tag(tag_id, None)
                         continue
                     char = _KEYCODE_CHARS.get(keycode)
                     if char:
@@ -131,7 +162,9 @@ def read_tags(on_tag):
                 except OSError:
                     pass
         except OSError as e:
-            logger.warning(f"Lost connection to the RFID reader ({e}); retrying in 3s...")
+            logger.warning(
+                f"Lost connection to the RFID reader ({e}); retrying in 3s..."
+            )
             buffer.clear()
             time.sleep(3)
         except RuntimeError as e:

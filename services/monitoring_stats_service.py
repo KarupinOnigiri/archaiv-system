@@ -1,7 +1,8 @@
 """Historical trend aggregation over rfid_events, para sa Monitoring's
 "Trends" tab - gilain sa monitoring_service.py (live/today-scoped state ra
-kadto: alarm banner, event table, record/deactivate). Walay bag-ong
-schema, gigamit ra ang naa nang indexed columns.
+kadto: alarm banner, event table, record/deactivate). The optional
+rfid_events.rssi_dbm value is exposed only in the Trends response-time log;
+the aggregate charts and report summaries do not use it.
 
 Duha ka butang dili pa masulbad ani nga data (documented, dili faked):
 per-exit-gate/location breakdown (walay gate column ang rfid_events), ug
@@ -18,7 +19,9 @@ def _since_until_where(conn, args, extra_where=""):
     WHERE fragment (e.g. alarm_activated=1).
 
     Returns: tuple (where_sql, params, error)."""
-    where_clauses, params, _classification_filter, error = build_monitoring_filters(args)
+    where_clauses, params, _classification_filter, error = build_monitoring_filters(
+        args
+    )
     if error:
         return None, None, error
     if extra_where:
@@ -73,7 +76,10 @@ def get_hourly_distribution(conn, args):
         params,
     ).fetchall()
     by_hour = {r["hour"]: r["event_count"] for r in rows}
-    return [{"hour": f"{h:02d}", "event_count": by_hour.get(f"{h:02d}", 0)} for h in range(24)], None
+    return [
+        {"hour": f"{h:02d}", "event_count": by_hour.get(f"{h:02d}", 0)}
+        for h in range(24)
+    ], None
 
 
 def get_alarm_response_times(conn, args):
@@ -84,7 +90,9 @@ def get_alarm_response_times(conn, args):
 
     Returns: tuple (dict {"events", avg/median/p90/count}, error)."""
     where_sql, params, error = _since_until_where(
-        conn, args, extra_where="rfid_events.alarm_activated = 1 AND rfid_events.alarm_deactivated_at IS NOT NULL"
+        conn,
+        args,
+        extra_where="rfid_events.alarm_activated = 1 AND rfid_events.alarm_deactivated_at IS NOT NULL",
     )
     if error:
         return None, error
@@ -102,10 +110,17 @@ def get_alarm_response_times(conn, args):
         params,
     ).fetchall()
 
-    seconds = sorted(r["response_seconds"] for r in rows if r["response_seconds"] is not None)
+    seconds = sorted(
+        r["response_seconds"] for r in rows if r["response_seconds"] is not None
+    )
     n = len(seconds)
     if n == 0:
-        stats = {"count": 0, "avg_seconds": None, "median_seconds": None, "p90_seconds": None}
+        stats = {
+            "count": 0,
+            "avg_seconds": None,
+            "median_seconds": None,
+            "p90_seconds": None,
+        }
     else:
         avg = sum(seconds) / n
         mid = n // 2
@@ -154,7 +169,7 @@ def get_rfid_response_timing(conn, args, row_limit=500):
         SELECT rfid_events.id, rfid_events.detected_at, rfid_events.rfid_tag_scanned,
                rfid_events.classification, rfid_events.alarm_activated,
                rfid_events.client_detected_at_ms, rfid_events.server_processed_at_ms,
-               rfid_events.alarm_relay_activated_at_ms
+               rfid_events.alarm_relay_activated_at_ms, rfid_events.rssi_dbm
         FROM rfid_events
         LEFT JOIN assets ON assets.id = rfid_events.asset_id
         LEFT JOIN categories ON categories.id = assets.category_id
@@ -186,6 +201,7 @@ def get_rfid_response_timing(conn, args, row_limit=500):
                 "rfid_tag_scanned": r["rfid_tag_scanned"],
                 "classification": r["classification"],
                 "alarm_activated": bool(r["alarm_activated"]),
+                "rssi_dbm": r["rssi_dbm"],
                 "ack_response_ms": ack_ms,
                 "alarm_activation_ms": alarm_ms,
             }
@@ -195,7 +211,13 @@ def get_rfid_response_timing(conn, args, row_limit=500):
         values = sorted(v for v in values if v is not None)
         n = len(values)
         if n == 0:
-            return {"count": 0, "avg_ms": None, "median_ms": None, "min_ms": None, "max_ms": None}
+            return {
+                "count": 0,
+                "avg_ms": None,
+                "median_ms": None,
+                "min_ms": None,
+                "max_ms": None,
+            }
         mid = n // 2
         median = values[mid] if n % 2 == 1 else (values[mid - 1] + values[mid]) / 2
         return {
@@ -243,7 +265,11 @@ def get_unknown_tag_rate_trend(conn, args):
             "day": r["day"],
             "total_count": r["total_count"],
             "unknown_count": r["unknown_count"],
-            "unknown_rate": round(100 * r["unknown_count"] / r["total_count"], 1) if r["total_count"] else 0,
+            "unknown_rate": (
+                round(100 * r["unknown_count"] / r["total_count"], 1)
+                if r["total_count"]
+                else 0
+            ),
         }
         for r in rows
     ], None
@@ -293,6 +319,9 @@ def get_summary(conn, args):
         {"label": "Unknown Tag", "value": by_classification.get("unknown_tag", 0)},
         {"label": "Alarms Cleared", "value": response["count"]},
         {"label": "Avg Alarm Response", "value": fmt_seconds(response["avg_seconds"])},
-        {"label": "Median Alarm Response", "value": fmt_seconds(response["median_seconds"])},
+        {
+            "label": "Median Alarm Response",
+            "value": fmt_seconds(response["median_seconds"]),
+        },
     ]
     return metrics, None

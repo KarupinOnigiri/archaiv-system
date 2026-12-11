@@ -22,14 +22,16 @@ LISTENER_KEY = "test-listener-key"
 
 
 def enable_monitoring(conn):
-    conn.execute("UPDATE app_settings SET value = '1' WHERE key = 'feature_monitoring_enabled'")
+    conn.execute(
+        "UPDATE app_settings SET value = '1' WHERE key = 'feature_monitoring_enabled'"
+    )
     conn.commit()
 
 
 def barcode_of(conn, table, entity_id):
-    return conn.execute(f"SELECT barcode_id FROM {table} WHERE id = ?", (entity_id,)).fetchone()[
-        "barcode_id"
-    ]
+    return conn.execute(
+        f"SELECT barcode_id FROM {table} WHERE id = ?", (entity_id,)
+    ).fetchone()["barcode_id"]
 
 
 def borrow_asset(client, csrf, conn, member_id, asset_id):
@@ -66,6 +68,22 @@ def record_event(client, tag, key=LISTENER_KEY):
     return client.post(
         "/api/v1/rfid-events",
         json={"rfid_tag_scanned": tag},
+        headers={"X-RFID-Listener-Key": key},
+    )
+
+
+def record_event_with_rssi(client, tag, rssi_dbm, key=LISTENER_KEY):
+    return client.post(
+        "/api/v1/rfid-events",
+        json={"rfid_tag_scanned": tag, "rssi_dbm": rssi_dbm},
+        headers={"X-RFID-Listener-Key": key},
+    )
+
+
+def update_rssi_peak(client, event_id, rssi_dbm, key=LISTENER_KEY):
+    return client.post(
+        f"/api/v1/rfid-events/{event_id}/rssi-peak",
+        json={"rssi_dbm": rssi_dbm},
         headers={"X-RFID-Listener-Key": key},
     )
 
@@ -112,7 +130,9 @@ def test_record_event_blocked_when_feature_disabled(client, conn, monkeypatch):
 def test_record_event_missing_tag_field(client, conn, monkeypatch):
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
-    resp = client.post("/api/v1/rfid-events", json={}, headers={"X-RFID-Listener-Key": LISTENER_KEY})
+    resp = client.post(
+        "/api/v1/rfid-events", json={}, headers={"X-RFID-Listener-Key": LISTENER_KEY}
+    )
     assert resp.status_code == 400
 
 
@@ -127,7 +147,9 @@ def test_deactivate_missing_rfid_id_field(client, conn, monkeypatch):
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
     resp = client.post(
-        "/api/v1/rfid-events/deactivate", json={}, headers={"X-RFID-Listener-Key": LISTENER_KEY}
+        "/api/v1/rfid-events/deactivate",
+        json={},
+        headers={"X-RFID-Listener-Key": LISTENER_KEY},
     )
     assert resp.status_code == 400
 
@@ -175,7 +197,100 @@ def test_unregistered_tag_is_unknown(client, conn, monkeypatch):
     assert body["asset_id"] is None
 
 
-def test_registered_but_not_borrowed_is_unauthorized(client, conn, asset_id, monkeypatch):
+def test_record_event_stores_optional_rssi_and_preserves_old_controller_compatibility(
+    client, conn, monkeypatch
+):
+    monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
+    enable_monitoring(conn)
+
+    with_rssi = record_event_with_rssi(client, "TAG-RSSI", -56.5)
+    without_rssi = record_event(client, "TAG-OLD-CONTROLLER")
+    assert with_rssi.status_code == 200
+    assert without_rssi.status_code == 200
+
+    rows = conn.execute(
+        "SELECT rfid_tag_scanned, rssi_dbm FROM rfid_events ORDER BY id"
+    ).fetchall()
+    by_tag = {row["rfid_tag_scanned"]: row["rssi_dbm"] for row in rows}
+    assert by_tag["TAG-RSSI"] == -56.5
+    assert by_tag["TAG-OLD-CONTROLLER"] is None
+
+
+def test_invalid_rssi_is_stored_as_null_without_blocking_event(
+    client, conn, monkeypatch
+):
+    monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
+    enable_monitoring(conn)
+
+    for tag, invalid_rssi in (
+        ("TAG-TOO-STRONG", 1),
+        ("TAG-TOO-WEAK", -101),
+        ("TAG-NOT-NUMERIC", "strong"),
+    ):
+        response = client.post(
+            "/api/v1/rfid-events",
+            json={"rfid_tag_scanned": tag, "rssi_dbm": invalid_rssi},
+            headers={"X-RFID-Listener-Key": LISTENER_KEY},
+        )
+        assert response.status_code == 200
+        row = conn.execute(
+            "SELECT rssi_dbm FROM rfid_events WHERE rfid_tag_scanned = ?", (tag,)
+        ).fetchone()
+        assert row["rssi_dbm"] is None
+
+
+def test_classification_and_alarm_are_identical_with_and_without_rssi(
+    client, conn, asset_id, monkeypatch
+):
+    monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
+    enable_monitoring(conn)
+    conn.execute(
+        "UPDATE assets SET rfid_id = 'TAG-RSSI-CLASSIFY' WHERE id = ?", (asset_id,)
+    )
+    conn.commit()
+
+    first = record_event_with_rssi(client, "TAG-RSSI-CLASSIFY", -55).get_json()
+    second = record_event(client, "TAG-RSSI-CLASSIFY").get_json()
+    assert (first["classification"], first["alarm_activated"]) == (
+        second["classification"],
+        second["alarm_activated"],
+    )
+    assert first["classification"] == "unauthorized"
+    assert first["alarm_activated"] is True
+
+
+def test_rssi_peak_endpoint_only_raises_value_and_uses_listener_auth(
+    client, conn, monkeypatch
+):
+    monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
+    enable_monitoring(conn)
+    event_id = record_event_with_rssi(client, "TAG-RSSI-PEAK", -60).get_json()["id"]
+
+    raised_peak = update_rssi_peak(client, event_id, -42)
+    assert raised_peak.status_code == 200
+    assert raised_peak.get_json() == {"updated": True}
+    lower_peak = update_rssi_peak(client, event_id, -50)
+    assert lower_peak.status_code == 200
+    assert lower_peak.get_json() == {"updated": False}
+    assert (
+        client.post(
+            f"/api/v1/rfid-events/{event_id}/rssi-peak", json={"rssi_dbm": -30}
+        ).status_code
+        == 401
+    )
+    invalid = update_rssi_peak(client, event_id, 5)
+    assert invalid.status_code == 200
+    assert invalid.get_json() == {"updated": False}
+
+    row = conn.execute(
+        "SELECT rssi_dbm FROM rfid_events WHERE id = ?", (event_id,)
+    ).fetchone()
+    assert row["rssi_dbm"] == -42
+
+
+def test_registered_but_not_borrowed_is_unauthorized(
+    client, conn, asset_id, monkeypatch
+):
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
     conn.execute("UPDATE assets SET rfid_id = 'TAG-A' WHERE id = ?", (asset_id,))
@@ -188,7 +303,9 @@ def test_registered_but_not_borrowed_is_unauthorized(client, conn, asset_id, mon
     assert body["asset_id"] == asset_id
 
 
-def test_borrowed_asset_is_authorized_with_no_alarm(as_admin, conn, member_id, asset_id, monkeypatch):
+def test_borrowed_asset_is_authorized_with_no_alarm(
+    as_admin, conn, member_id, asset_id, monkeypatch
+):
     client, csrf, _ = as_admin
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
@@ -202,7 +319,9 @@ def test_borrowed_asset_is_authorized_with_no_alarm(as_admin, conn, member_id, a
     assert body["alarm_activated"] is False
 
 
-def test_authorized_event_captures_the_borrower(as_admin, conn, member_id, asset_id, monkeypatch):
+def test_authorized_event_captures_the_borrower(
+    as_admin, conn, member_id, asset_id, monkeypatch
+):
     """See migration 0049 - member_id is captured at detection time, not
     looked up live, since the loan can be returned before the log is ever
     viewed."""
@@ -220,7 +339,9 @@ def test_authorized_event_captures_the_borrower(as_admin, conn, member_id, asset
     assert row["member_id"] == member_id
 
 
-def test_unauthorized_event_has_no_borrower_captured(client, conn, asset_id, monkeypatch):
+def test_unauthorized_event_has_no_borrower_captured(
+    client, conn, asset_id, monkeypatch
+):
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
     conn.execute("UPDATE assets SET rfid_id = 'TAG-D' WHERE id = ?", (asset_id,))
@@ -251,7 +372,11 @@ def test_authorized_event_captured_even_if_loan_is_later_returned(
     member_barcode = barcode_of(conn, "members", member_id)
     r = client.post(
         "/api/v1/transactions/return",
-        json={"asset_code": asset_barcode, "member_barcode": member_barcode, "condition_in": "functional"},
+        json={
+            "asset_code": asset_barcode,
+            "member_barcode": member_barcode,
+            "condition_in": "functional",
+        },
         headers={"X-CSRF-Token": csrf},
     )
     assert r.status_code == 200, r.get_json()
@@ -275,14 +400,18 @@ def test_record_event_stores_client_and_server_timing(client, conn, monkeypatch)
     enable_monitoring(conn)
     resp = client.post(
         "/api/v1/rfid-events",
-        json={"rfid_tag_scanned": "TAG-TIMING", "client_detected_at_ms": 1_700_000_000_123},
+        json={
+            "rfid_tag_scanned": "TAG-TIMING",
+            "client_detected_at_ms": 1_700_000_000_123,
+        },
         headers={"X-RFID-Listener-Key": LISTENER_KEY},
     )
     assert resp.status_code == 200, resp.get_json()
     event_id = resp.get_json()["id"]
 
     row = conn.execute(
-        "SELECT client_detected_at_ms, server_processed_at_ms FROM rfid_events WHERE id = ?", (event_id,)
+        "SELECT client_detected_at_ms, server_processed_at_ms FROM rfid_events WHERE id = ?",
+        (event_id,),
     ).fetchone()
     assert row["client_detected_at_ms"] == 1_700_000_000_123
     # Not asserting an exact value - just that the server actually stamped
@@ -301,7 +430,8 @@ def test_record_event_without_client_timing_leaves_it_null(client, conn, monkeyp
     event_id = resp.get_json()["id"]
 
     row = conn.execute(
-        "SELECT client_detected_at_ms, server_processed_at_ms FROM rfid_events WHERE id = ?", (event_id,)
+        "SELECT client_detected_at_ms, server_processed_at_ms FROM rfid_events WHERE id = ?",
+        (event_id,),
     ).fetchone()
     assert row["client_detected_at_ms"] is None
     assert row["server_processed_at_ms"] is not None
@@ -309,7 +439,9 @@ def test_record_event_without_client_timing_leaves_it_null(client, conn, monkeyp
 
 def test_alarm_timing_rejects_missing_key(client, conn, monkeypatch):
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
-    resp = client.post("/api/v1/rfid-events/1/alarm-timing", json={"alarm_relay_activated_at_ms": 123})
+    resp = client.post(
+        "/api/v1/rfid-events/1/alarm-timing", json={"alarm_relay_activated_at_ms": 123}
+    )
     assert resp.status_code == 401
 
 
@@ -323,14 +455,18 @@ def test_alarm_timing_rejects_missing_field(client, conn, monkeypatch):
     assert resp.status_code == 400
 
 
-def test_alarm_timing_updates_the_matching_alarm_event(client, conn, asset_id, monkeypatch):
+def test_alarm_timing_updates_the_matching_alarm_event(
+    client, conn, asset_id, monkeypatch
+):
     """The realistic sequence: record an unauthorized (alarm-activated)
     event, then the Pi's follow-up call reports when the relay actually
     energized - separate calls, since the relay only fires after the app
     already responded to the first one."""
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
-    conn.execute("UPDATE assets SET rfid_id = 'TAG-ALARM-TIMING' WHERE id = ?", (asset_id,))
+    conn.execute(
+        "UPDATE assets SET rfid_id = 'TAG-ALARM-TIMING' WHERE id = ?", (asset_id,)
+    )
     conn.commit()
     resp = record_event(client, "TAG-ALARM-TIMING")
     assert resp.status_code == 200, resp.get_json()
@@ -359,7 +495,9 @@ def test_alarm_timing_is_a_no_op_for_a_non_alarm_event(client, conn, monkeypatch
     monitoring_service.record_alarm_relay_timing()'s docstring."""
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
-    resp = record_event(client, "TAG-NEVER-ALARMED")  # unregistered tag -> unknown_tag, no alarm
+    resp = record_event(
+        client, "TAG-NEVER-ALARMED"
+    )  # unregistered tag -> unknown_tag, no alarm
     event_id = resp.get_json()["id"]
 
     timing_resp = client.post(
@@ -371,7 +509,9 @@ def test_alarm_timing_is_a_no_op_for_a_non_alarm_event(client, conn, monkeypatch
     assert timing_resp.get_json() == {"updated": False}
 
 
-def test_alarm_timing_is_a_no_op_once_the_alarm_is_already_deactivated(client, conn, admin_id, asset_id, monkeypatch):
+def test_alarm_timing_is_a_no_op_once_the_alarm_is_already_deactivated(
+    client, conn, admin_id, asset_id, monkeypatch
+):
     """The bug this guards against: deactivate_active_alarms() never resets
     alarm_activated back to 0, it only sets alarm_deactivated_at - so a
     late/delayed follow-up call from the Pi (a slow network round-trip)
@@ -380,8 +520,13 @@ def test_alarm_timing_is_a_no_op_once_the_alarm_is_already_deactivated(client, c
     data for an incident that's already over."""
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
-    conn.execute("UPDATE staff SET rfid_id = 'ADMIN-CARD-TIMING' WHERE id = ?", (admin_id,))
-    conn.execute("UPDATE assets SET rfid_id = 'TAG-CLEARED-BEFORE-TIMING' WHERE id = ?", (asset_id,))
+    conn.execute(
+        "UPDATE staff SET rfid_id = 'ADMIN-CARD-TIMING' WHERE id = ?", (admin_id,)
+    )
+    conn.execute(
+        "UPDATE assets SET rfid_id = 'TAG-CLEARED-BEFORE-TIMING' WHERE id = ?",
+        (asset_id,),
+    )
     conn.commit()
     resp = record_event(client, "TAG-CLEARED-BEFORE-TIMING")
     event_id = resp.get_json()["id"]
@@ -436,19 +581,25 @@ def test_deactivate_rejects_card_not_registered_to_an_admin(client, conn, monkey
     assert resp.status_code == 404
 
 
-def test_deactivate_rejects_a_non_admin_staff_card(client, conn, in_charge_id, monkeypatch):
+def test_deactivate_rejects_a_non_admin_staff_card(
+    client, conn, in_charge_id, monkeypatch
+):
     """find_admin_for_rfid_login (services/login_service.py) only matches
     role='admin' - an in_charge's own card shouldn't be able to clear an
     alarm, matching the thesis's "Admin's Master Key Card" requirement."""
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
-    conn.execute("UPDATE staff SET rfid_id = 'IN-CHARGE-CARD' WHERE id = ?", (in_charge_id,))
+    conn.execute(
+        "UPDATE staff SET rfid_id = 'IN-CHARGE-CARD' WHERE id = ?", (in_charge_id,)
+    )
     conn.commit()
     resp = deactivate(client, "IN-CHARGE-CARD")
     assert resp.status_code == 404
 
 
-def test_deactivate_with_no_active_alarm_is_a_no_op(client, conn, admin_id, monkeypatch):
+def test_deactivate_with_no_active_alarm_is_a_no_op(
+    client, conn, admin_id, monkeypatch
+):
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
     conn.execute("UPDATE staff SET rfid_id = 'ADMIN-CARD-2' WHERE id = ?", (admin_id,))
@@ -510,7 +661,9 @@ def test_override_dismiss_clears_alarm_for_admin(as_admin, conn, asset_id, monke
     assert action["action"] == "rfid_alarm_deactivated_override"
 
 
-def test_override_dismiss_works_for_in_charge_too(as_in_charge, conn, asset_id, monkeypatch):
+def test_override_dismiss_works_for_in_charge_too(
+    as_in_charge, conn, asset_id, monkeypatch
+):
     client, csrf, _ = as_in_charge
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
@@ -525,7 +678,9 @@ def test_override_dismiss_works_for_in_charge_too(as_in_charge, conn, asset_id, 
     assert resp.get_json()["deactivated_count"] == 1
 
 
-def test_override_dismiss_rejects_tool_keeper(as_tool_keeper, conn, asset_id, monkeypatch):
+def test_override_dismiss_rejects_tool_keeper(
+    as_tool_keeper, conn, asset_id, monkeypatch
+):
     """Deliberately narrower than the roles that can just VIEW Monitoring -
     see routes/monitoring.py's _ALARM_OVERRIDE_ROLES."""
     client, csrf, _ = as_tool_keeper
@@ -587,10 +742,15 @@ def test_alarm_status_inactive_when_feature_disabled(client, conn):
     assert resp.get_json() == {"active": False}
 
 
-def test_alarm_status_unauthenticated_gets_generic_detail_only(client, conn, asset_id, monkeypatch):
+def test_alarm_status_unauthenticated_gets_generic_detail_only(
+    client, conn, asset_id, monkeypatch
+):
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
-    conn.execute("UPDATE assets SET rfid_id = 'TAG-E', name = 'Bench Grinder' WHERE id = ?", (asset_id,))
+    conn.execute(
+        "UPDATE assets SET rfid_id = 'TAG-E', name = 'Bench Grinder' WHERE id = ?",
+        (asset_id,),
+    )
     conn.commit()
     record_event(client, "TAG-E")
 
@@ -606,7 +766,9 @@ def test_alarm_status_unauthenticated_gets_generic_detail_only(client, conn, ass
     assert "detected_at" not in body
 
 
-def test_alarm_status_authenticated_gets_full_detail(as_admin, conn, asset_id, monkeypatch):
+def test_alarm_status_authenticated_gets_full_detail(
+    as_admin, conn, asset_id, monkeypatch
+):
     client, csrf, _ = as_admin
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
@@ -622,12 +784,16 @@ def test_alarm_status_authenticated_gets_full_detail(as_admin, conn, asset_id, m
     assert body["detected_at"]
 
 
-def test_alarm_status_reflects_deactivation(client, conn, admin_id, asset_id, monkeypatch):
+def test_alarm_status_reflects_deactivation(
+    client, conn, admin_id, asset_id, monkeypatch
+):
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
     conn.execute("UPDATE staff SET rfid_id = 'ADMIN-CARD-4' WHERE id = ?", (admin_id,))
     # unauthorized, not unknown_tag - see test_deactivate_clears_active_alarms.
-    conn.execute("UPDATE assets SET rfid_id = 'ASSET-CLEAR-ME' WHERE id = ?", (asset_id,))
+    conn.execute(
+        "UPDATE assets SET rfid_id = 'ASSET-CLEAR-ME' WHERE id = ?", (asset_id,)
+    )
     conn.commit()
     record_event(client, "ASSET-CLEAR-ME")
 
@@ -636,7 +802,9 @@ def test_alarm_status_reflects_deactivation(client, conn, admin_id, asset_id, mo
     assert client.get("/api/v1/monitoring/alarm-status").get_json() == {"active": False}
 
 
-def test_alarm_status_reports_inactive_once_alarm_settings_disabled(client, conn, asset_id, monkeypatch):
+def test_alarm_status_reports_inactive_once_alarm_settings_disabled(
+    client, conn, asset_id, monkeypatch
+):
     """Alarm Settings (alarm_enabled) is a kill switch, separate from the
     "monitoring" feature flag - see settings_service.get_alarm_enabled's
     docstring. Flipping it off mid-alarm must silence the alarm everywhere
@@ -645,7 +813,9 @@ def test_alarm_status_reports_inactive_once_alarm_settings_disabled(client, conn
     sync poll) immediately, not just block future detections."""
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
-    conn.execute("UPDATE assets SET rfid_id = 'ASSET-KILL-SWITCH' WHERE id = ?", (asset_id,))
+    conn.execute(
+        "UPDATE assets SET rfid_id = 'ASSET-KILL-SWITCH' WHERE id = ?", (asset_id,)
+    )
     conn.commit()
     record_event(client, "ASSET-KILL-SWITCH")
 
@@ -655,7 +825,11 @@ def test_alarm_status_reports_inactive_once_alarm_settings_disabled(client, conn
     conn.commit()
 
     assert client.get("/api/v1/monitoring/alarm-status").get_json() == {"active": False}
-    assert monitoring_service.get_alarm_status(conn) == {"active": False, "active_count": 0, "event": None}
+    assert monitoring_service.get_alarm_status(conn) == {
+        "active": False,
+        "active_count": 0,
+        "event": None,
+    }
 
 
 # # # TABLE (search / classification / date / sort) ---------------------------
@@ -678,6 +852,32 @@ def test_table_shows_recorded_events(as_admin, conn, asset_id, monkeypatch):
     resp = client.get("/api/v1/monitoring/table")
     assert resp.status_code == 200
     assert b"TAG-G" in resp.data
+
+
+def test_live_monitoring_and_dashboard_queries_do_not_expose_rssi(
+    as_admin, conn, asset_id, monkeypatch
+):
+    client, csrf, _ = as_admin
+    monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
+    enable_monitoring(conn)
+    conn.execute(
+        "UPDATE assets SET rfid_id = 'TAG-RSSI-HIDDEN' WHERE id = ?", (asset_id,)
+    )
+    conn.commit()
+    event_id = record_event_with_rssi(client, "TAG-RSSI-HIDDEN", -55).get_json()["id"]
+
+    table = client.get("/api/v1/monitoring/table")
+    details = client.get(f"/api/v1/monitoring/{event_id}/details-modal")
+    event, error = monitoring_service.get_event_details(conn, event_id)
+    recent = monitoring_service.get_recent_events(conn, limit=1)
+    alarm_status = monitoring_service.get_alarm_status(conn)
+
+    assert table.status_code == 200
+    assert b"Peak RSSI" not in table.data
+    assert details.status_code == 200
+    assert "rssi_dbm" not in event.keys()
+    assert "rssi_dbm" not in recent[0]
+    assert "rssi_dbm" not in alarm_status["event"]
 
 
 def test_table_filters_by_classification(as_admin, conn, asset_id, monkeypatch):
@@ -733,7 +933,10 @@ def test_table_search_matches_asset_name(as_admin, conn, asset_id, monkeypatch):
     client, csrf, _ = as_admin
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
-    conn.execute("UPDATE assets SET rfid_id = 'TAG-I', name = 'Impact Wrench' WHERE id = ?", (asset_id,))
+    conn.execute(
+        "UPDATE assets SET rfid_id = 'TAG-I', name = 'Impact Wrench' WHERE id = ?",
+        (asset_id,),
+    )
     conn.commit()
     record_event(client, "TAG-I")
 
@@ -755,11 +958,16 @@ def test_table_search_matches_raw_scanned_tag(as_admin, conn, asset_id, monkeypa
     assert b"UNREGISTERED-TAG-XYZ" in resp.data
 
 
-def test_table_search_matches_category_name(as_admin, conn, category_id, asset_id, monkeypatch):
+def test_table_search_matches_category_name(
+    as_admin, conn, category_id, asset_id, monkeypatch
+):
     client, csrf, _ = as_admin
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)
-    conn.execute("UPDATE assets SET rfid_id = 'TAG-CAT', category_id = ? WHERE id = ?", (category_id, asset_id))
+    conn.execute(
+        "UPDATE assets SET rfid_id = 'TAG-CAT', category_id = ? WHERE id = ?",
+        (category_id, asset_id),
+    )
     conn.commit()
     record_event(client, "TAG-CAT")
 
@@ -767,7 +975,9 @@ def test_table_search_matches_category_name(as_admin, conn, category_id, asset_i
     assert b"TAG-CAT" in resp.data
 
 
-def test_table_search_matches_borrower_name(as_admin, conn, member_id, asset_id, monkeypatch):
+def test_table_search_matches_borrower_name(
+    as_admin, conn, member_id, asset_id, monkeypatch
+):
     client, csrf, _ = as_admin
     monkeypatch.setenv("RFID_LISTENER_KEY", LISTENER_KEY)
     enable_monitoring(conn)

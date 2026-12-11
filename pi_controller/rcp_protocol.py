@@ -48,7 +48,9 @@ def build_frame(addr, cid1, cid2, info=b""):
     (Active mode never requires sending a read command) but kept here since
     it's the natural counterpart to parse_frames() and any future on-demand
     command (e.g. Set Output Mode) will need it."""
-    body = bytes([CMD_SOI, addr & 0xFF, (addr >> 8) & 0xFF, cid1, cid2, len(info)]) + bytes(info)
+    body = bytes(
+        [CMD_SOI, addr & 0xFF, (addr >> 8) & 0xFF, cid1, cid2, len(info)]
+    ) + bytes(info)
     return body + bytes([checksum(body)])
 
 
@@ -81,13 +83,13 @@ def parse_frames(buffer):
         frame_len = 7 + length
         if i + frame_len > n:
             break  # header's here, but the body/checksum hasn't fully arrived yet
-        frame = buffer[i:i + frame_len]
+        frame = buffer[i : i + frame_len]
         if checksum(frame[:-1]) != frame[-1]:
             i += 1  # false SOI match or desync - drop one byte and rescan
             continue
         cid1 = frame[3]
         rtn_or_cid2 = frame[4]
-        info = bytes(frame[6:6 + length])
+        info = bytes(frame[6 : 6 + length])
         frames.append((cid1, rtn_or_cid2, info))
         i += frame_len
     return frames, bytes(buffer[i:])
@@ -108,7 +110,17 @@ def extract_tag_id(cid1, rtn, info):
         return None
     if len(info) < 4:
         return None
-    epc = info[3:len(info) - 1]
+    epc = info[3 : len(info) - 1]
     if not epc:
         return None
     return epc.hex().upper()
+
+
+def extract_rssi_dbm(cid1, rtn, info):
+    """Returns the signed RSSI byte in dBm for a tag frame, or None when
+    the frame is not a tag frame or the reported value is outside the
+    accepted -100..0 dBm range."""
+    if cid1 != CID1_READ_UII or rtn not in TAG_FRAME_RTNS or len(info) < 4:
+        return None
+    rssi_dbm = info[-1] if info[-1] < 0x80 else info[-1] - 0x100
+    return rssi_dbm if -100 <= rssi_dbm <= 0 else None

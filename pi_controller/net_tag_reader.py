@@ -36,7 +36,10 @@ def is_device_present():
     if not config.NET_DEVICE_IP:
         return False
     try:
-        with socket.create_connection((config.NET_DEVICE_IP, config.NET_DEVICE_PORT), timeout=config.NET_PROBE_TIMEOUT_SECONDS):
+        with socket.create_connection(
+            (config.NET_DEVICE_IP, config.NET_DEVICE_PORT),
+            timeout=config.NET_PROBE_TIMEOUT_SECONDS,
+        ):
             return True
     except OSError:
         return False
@@ -49,7 +52,9 @@ def read_tags(on_tag):
     reboot of the reader or a flaky network link shouldn't kill the whole
     listener process."""
     if config.DRY_RUN:
-        logger.info("[DRY RUN] net_tag_reader active - no real connection will be opened.")
+        logger.info(
+            "[DRY RUN] net_tag_reader active - no real connection will be opened."
+        )
         while True:
             time.sleep(3600)
 
@@ -62,9 +67,12 @@ def read_tags(on_tag):
     while True:
         sock = None
         try:
-            logger.info(f"Connecting to RFID reader at {config.NET_DEVICE_IP}:{config.NET_DEVICE_PORT}...")
+            logger.info(
+                f"Connecting to RFID reader at {config.NET_DEVICE_IP}:{config.NET_DEVICE_PORT}..."
+            )
             sock = socket.create_connection(
-                (config.NET_DEVICE_IP, config.NET_DEVICE_PORT), timeout=config.NET_PROBE_TIMEOUT_SECONDS
+                (config.NET_DEVICE_IP, config.NET_DEVICE_PORT),
+                timeout=config.NET_PROBE_TIMEOUT_SECONDS,
             )
             sock.settimeout(_RECV_TIMEOUT_SECONDS)
             logger.info("Connected - reading tags.")
@@ -81,9 +89,11 @@ def read_tags(on_tag):
                 for cid1, rtn, info in frames:
                     tag_id = rcp_protocol.extract_tag_id(cid1, rtn, info)
                     if tag_id:
-                        on_tag(tag_id)
+                        on_tag(tag_id, rcp_protocol.extract_rssi_dbm(cid1, rtn, info))
         except OSError as e:
-            logger.warning(f"Lost connection to the RFID reader ({e}); retrying in 3s...")
+            logger.warning(
+                f"Lost connection to the RFID reader ({e}); retrying in 3s..."
+            )
             time.sleep(3)
         finally:
             if sock is not None:

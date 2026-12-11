@@ -7,6 +7,7 @@ routes/monitoring.py's record endpoint, nga mo-forward diretso ani.
 """
 
 import logging
+import math
 
 from flask import jsonify
 
@@ -22,6 +23,16 @@ CLASSIFICATIONS = ("authorized", "unauthorized", "unknown_tag")
 
 def _no_ctx(error_payload, status):
     return (error_payload, status, {})
+
+
+def _normalize_rssi_dbm(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        value = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) and -100 <= value <= 0 else None
 
 
 # # # LIVE ALARM STATE ------------------------------------------------------
@@ -45,17 +56,19 @@ def get_alarm_status(conn):
     if not get_alarm_enabled(conn):
         return {"active": False, "active_count": 0, "event": None}
 
-    active_event = conn.execute(
-        """
-        SELECT rfid_events.*, assets.asset_id AS asset_code, assets.name AS asset_name,
+    active_event = conn.execute("""
+         SELECT rfid_events.id, rfid_events.rfid_tag_scanned, rfid_events.asset_id,
+             rfid_events.classification, rfid_events.alarm_activated,
+             rfid_events.detected_at, rfid_events.alarm_deactivated_at,
+             rfid_events.deactivated_by,
+             assets.asset_id AS asset_code, assets.name AS asset_name,
                assets.barcode_id AS asset_barcode
         FROM rfid_events
         LEFT JOIN assets ON assets.id = rfid_events.asset_id
         WHERE rfid_events.alarm_activated = 1 AND rfid_events.alarm_deactivated_at IS NULL
         ORDER BY rfid_events.detected_at DESC
         LIMIT 1
-        """
-    ).fetchone()
+        """).fetchone()
 
     active_count = conn.execute(
         "SELECT COUNT(*) AS cnt FROM rfid_events WHERE alarm_activated = 1 AND alarm_deactivated_at IS NULL"
@@ -72,7 +85,12 @@ def get_alarm_status(conn):
 
 
 def record_rfid_event(
-    conn, rfid_tag_scanned, staff_id=None, client_detected_at_ms=None, server_processed_at_ms=None
+    conn,
+    rfid_tag_scanned,
+    staff_id=None,
+    client_detected_at_ms=None,
+    server_processed_at_ms=None,
+    rssi_dbm=None,
 ):
     """I-classify ang usa ka de-duplicated nga detection event ug i-log.
 
@@ -137,13 +155,19 @@ def record_rfid_event(
             """
             INSERT INTO rfid_events (
                 rfid_tag_scanned, asset_id, classification, alarm_activated, member_id,
-                client_detected_at_ms, server_processed_at_ms
+                client_detected_at_ms, server_processed_at_ms, rssi_dbm
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                rfid_tag_scanned, asset_id, classification, int(alarm_activated), member_id,
-                client_detected_at_ms, server_processed_at_ms,
+                rfid_tag_scanned,
+                asset_id,
+                classification,
+                int(alarm_activated),
+                member_id,
+                client_detected_at_ms,
+                server_processed_at_ms,
+                _normalize_rssi_dbm(rssi_dbm),
             ),
         )
         conn.commit()
@@ -171,6 +195,25 @@ def record_rfid_event(
         "alarm_activated": alarm_activated,
         "asset_id": asset_id,
     }, None
+
+
+def record_rfid_event_rssi_peak(conn, event_id, rssi_dbm):
+    """Stores a valid follow-up reading only when it exceeds the event's
+    current RSSI. Invalid/missing values and unknown IDs are harmless no-ops."""
+    rssi_dbm = _normalize_rssi_dbm(rssi_dbm)
+    if rssi_dbm is None:
+        return False
+
+    cursor = conn.execute(
+        """
+        UPDATE rfid_events
+        SET rssi_dbm = ?
+        WHERE id = ? AND (rssi_dbm IS NULL OR rssi_dbm < ?)
+        """,
+        (rssi_dbm, event_id, rssi_dbm),
+    )
+    conn.commit()
+    return cursor.rowcount > 0
 
 
 def record_alarm_relay_timing(conn, event_id, alarm_relay_activated_at_ms):
@@ -300,9 +343,18 @@ def build_monitoring_filters(args):
     classification_filter = args.get("classification")
     if classification_filter:
         if classification_filter not in CLASSIFICATIONS:
-            return None, None, None, (
-                jsonify({"error": f"classification must be one of: {', '.join(CLASSIFICATIONS)}"}),
-                400,
+            return (
+                None,
+                None,
+                None,
+                (
+                    jsonify(
+                        {
+                            "error": f"classification must be one of: {', '.join(CLASSIFICATIONS)}"
+                        }
+                    ),
+                    400,
+                ),
             )
         where_clauses.append("rfid_events.classification = ?")
         params.append(classification_filter)
@@ -359,7 +411,11 @@ def get_monitoring_table_context(conn, args, limit, offset):
     sort_by = args.get("sort_by", "detected_at")
     if sort_by not in MONITORING_SORTABLE_COLUMNS:
         return None, (
-            jsonify({"error": f"sort_by must be one of: {', '.join(MONITORING_SORTABLE_COLUMNS)}"}),
+            jsonify(
+                {
+                    "error": f"sort_by must be one of: {', '.join(MONITORING_SORTABLE_COLUMNS)}"
+                }
+            ),
             400,
         )
     sort_dir = args.get("sort_dir", "desc").lower()
@@ -383,7 +439,13 @@ def get_monitoring_table_context(conn, args, limit, offset):
 
     events = conn.execute(
         f"""
-        SELECT rfid_events.*, assets.asset_id AS asset_code, assets.name AS asset_name,
+         SELECT rfid_events.id, rfid_events.rfid_tag_scanned, rfid_events.asset_id,
+             rfid_events.classification, rfid_events.alarm_activated,
+             rfid_events.detected_at, rfid_events.alarm_deactivated_at,
+             rfid_events.deactivated_by, rfid_events.notes, rfid_events.member_id,
+             rfid_events.client_detected_at_ms, rfid_events.server_processed_at_ms,
+             rfid_events.alarm_relay_activated_at_ms,
+             assets.asset_id AS asset_code, assets.name AS asset_name,
                assets.barcode_id AS asset_barcode, categories.name AS category_name,
                members.first_name, members.last_name, members.middle_name, members.suffix,
                members.barcode_id AS member_barcode,
@@ -416,7 +478,13 @@ def get_event_details(conn, event_id):
     para sa row-click details modal."""
     event = conn.execute(
         """
-        SELECT rfid_events.*, assets.asset_id AS asset_code, assets.name AS asset_name,
+         SELECT rfid_events.id, rfid_events.rfid_tag_scanned, rfid_events.asset_id,
+             rfid_events.classification, rfid_events.alarm_activated,
+             rfid_events.detected_at, rfid_events.alarm_deactivated_at,
+             rfid_events.deactivated_by, rfid_events.notes, rfid_events.member_id,
+             rfid_events.client_detected_at_ms, rfid_events.server_processed_at_ms,
+             rfid_events.alarm_relay_activated_at_ms,
+             assets.asset_id AS asset_code, assets.name AS asset_name,
                assets.barcode_id AS asset_barcode, assets.status AS asset_status,
                categories.name AS category_name,
                members.first_name, members.last_name, members.middle_name, members.suffix,
@@ -465,16 +533,14 @@ def get_monitoring_stat_cards(conn):
     detections happened yesterday would read as "0 events" on today's
     view). The live table/Trends tab still have their own since/until
     filters for anyone who does want a specific date range."""
-    counts = conn.execute(
-        """
+    counts = conn.execute("""
         SELECT
             COUNT(*) AS total_count,
             SUM(CASE WHEN classification = 'authorized' THEN 1 ELSE 0 END) AS authorized_count,
             SUM(CASE WHEN classification = 'unauthorized' THEN 1 ELSE 0 END) AS unauthorized_count,
             SUM(CASE WHEN classification = 'unknown_tag' THEN 1 ELSE 0 END) AS unknown_count
         FROM rfid_events
-        """
-    ).fetchone()
+        """).fetchone()
     return {
         "stat_total": counts["total_count"] or 0,
         "stat_authorized": counts["authorized_count"] or 0,

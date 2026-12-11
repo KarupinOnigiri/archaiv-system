@@ -38,7 +38,10 @@ def _listener_key_error():
     endpoints imbes nga tugotan request nga walay secret configured."""
     configured_key = os.environ.get("RFID_LISTENER_KEY")
     if not configured_key:
-        return jsonify({"error": "RFID_LISTENER_KEY is not configured on this server"}), 503
+        return (
+            jsonify({"error": "RFID_LISTENER_KEY is not configured on this server"}),
+            503,
+        )
     presented_key = request.headers.get("X-RFID-Listener-Key")
     # compare_digest para constant-time ang comparison - parehas sa CSRF
     # token check sa auth_service.py, dili timing side-channel.
@@ -58,7 +61,9 @@ def get_monitoring_table_context(args):
         limit, offset, error = parse_pagination_params(args)
         if error:
             return None, error
-        return monitoring_service.get_monitoring_table_context(conn, args, limit, offset)
+        return monitoring_service.get_monitoring_table_context(
+            conn, args, limit, offset
+        )
     finally:
         conn.close()
 
@@ -105,7 +110,9 @@ def view_alarm_banner():
     finally:
         conn.close()
     return render_template(
-        "monitoring/_alarm_banner.html", can_override=g.staff["role"] in _ALARM_OVERRIDE_ROLES, **status
+        "monitoring/_alarm_banner.html",
+        can_override=g.staff["role"] in _ALARM_OVERRIDE_ROLES,
+        **status,
     )
 
 
@@ -261,20 +268,30 @@ def view_monitoring_trends():
     sa live table (build_monitoring_filters)."""
     conn = get_db_connection()
     try:
-        daily_volume, error = monitoring_stats_service.get_daily_event_volume(conn, request.args)
+        daily_volume, error = monitoring_stats_service.get_daily_event_volume(
+            conn, request.args
+        )
         if error:
             return error
-        hourly_distribution, error = monitoring_stats_service.get_hourly_distribution(conn, request.args)
+        hourly_distribution, error = monitoring_stats_service.get_hourly_distribution(
+            conn, request.args
+        )
         if error:
             return error
-        alarm_response, error = monitoring_stats_service.get_alarm_response_times(conn, request.args)
+        alarm_response, error = monitoring_stats_service.get_alarm_response_times(
+            conn, request.args
+        )
         if error:
             return error
-        unknown_tag_rate, error = monitoring_stats_service.get_unknown_tag_rate_trend(conn, request.args)
+        unknown_tag_rate, error = monitoring_stats_service.get_unknown_tag_rate_trend(
+            conn, request.args
+        )
         if error:
             return error
         # row_limit=None: the Trends table paginates in the browser, so it needs every event in range
-        rfid_response_timing, error = monitoring_stats_service.get_rfid_response_timing(conn, request.args, row_limit=None)
+        rfid_response_timing, error = monitoring_stats_service.get_rfid_response_timing(
+            conn, request.args, row_limit=None
+        )
         if error:
             return error
     finally:
@@ -304,7 +321,9 @@ def export_rfid_response_timing():
     the requested range, not just what's convenient to chart."""
     conn = get_db_connection()
     try:
-        result, error = monitoring_stats_service.get_rfid_response_timing(conn, request.args, row_limit=None)
+        result, error = monitoring_stats_service.get_rfid_response_timing(
+            conn, request.args, row_limit=None
+        )
     finally:
         conn.close()
     if error:
@@ -314,24 +333,42 @@ def export_rfid_response_timing():
     writer = csv.writer(buf)
     writer.writerow(
         [
-            "Event ID", "Detected At", "RFID Tag", "Classification", "Alarm Activated",
-            "RFID Acknowledgment Response Time (ms)", "Alarm Activation Response Time (ms)",
+            "Event ID",
+            "Detected At",
+            "RFID Tag",
+            "Classification",
+            "Alarm Activated",
+            "RFID Acknowledgment Response Time (ms)",
+            "Alarm Activation Response Time (ms)",
+            "Peak RSSI (dBm)",
         ]
     )
     for e in result["events"]:
         writer.writerow(
             [
-                e["id"], e["detected_at"], e["rfid_tag_scanned"], e["classification"],
+                e["id"],
+                e["detected_at"],
+                e["rfid_tag_scanned"],
+                e["classification"],
                 "Yes" if e["alarm_activated"] else "No",
                 e["ack_response_ms"] if e["ack_response_ms"] is not None else "",
-                e["alarm_activation_ms"] if e["alarm_activation_ms"] is not None else "",
+                (
+                    e["alarm_activation_ms"]
+                    if e["alarm_activation_ms"] is not None
+                    else ""
+                ),
+                e["rssi_dbm"] if e["rssi_dbm"] is not None else "",
             ]
         )
 
-    response = make_response(buf.getvalue().encode("utf-8-sig"))  # BOM so Excel opens UTF-8 CSVs correctly
+    response = make_response(
+        buf.getvalue().encode("utf-8-sig")
+    )  # BOM so Excel opens UTF-8 CSVs correctly
     response.headers["Content-Type"] = "text/csv; charset=utf-8"
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    response.headers["Content-Disposition"] = f"attachment; filename=rfid_response_timing_{timestamp}.csv"
+    response.headers["Content-Disposition"] = (
+        f"attachment; filename=rfid_response_timing_{timestamp}.csv"
+    )
     return response
 
 
@@ -366,7 +403,12 @@ def record_rfid_event():
         return key_error
 
     if not is_feature_enabled("monitoring"):
-        return jsonify({"error": f"{get_feature_label('monitoring')} is currently disabled"}), 403
+        return (
+            jsonify(
+                {"error": f"{get_feature_label('monitoring')} is currently disabled"}
+            ),
+            403,
+        )
 
     data, error = get_json_or_error()
     if error:
@@ -379,6 +421,7 @@ def record_rfid_event():
             data.get("rfid_tag_scanned"),
             client_detected_at_ms=data.get("client_detected_at_ms"),
             server_processed_at_ms=server_processed_at_ms,
+            rssi_dbm=data.get("rssi_dbm"),
         )
     finally:
         conn.close()
@@ -386,6 +429,31 @@ def record_rfid_event():
     if error:
         return error
     return jsonify(result)
+
+
+@monitoring_bp.route("/rfid-events/<int:event_id>/rssi-peak", methods=["POST"])
+@limiter.limit("60 per minute")
+def record_rfid_event_rssi_peak(event_id):
+    """POST - best-effort RSSI peak after the Pi's fixed tag cooldown
+    window. Uses the same shared-secret guard as the detection endpoint;
+    invalid values are ignored and never affect event/alarm handling."""
+    key_error = _listener_key_error()
+    if key_error:
+        return key_error
+
+    data, error = get_json_or_error()
+    if error:
+        return error
+
+    conn = get_db_connection()
+    try:
+        updated = monitoring_service.record_rfid_event_rssi_peak(
+            conn, event_id, data.get("rssi_dbm")
+        )
+    finally:
+        conn.close()
+
+    return jsonify({"updated": updated})
 
 
 @monitoring_bp.route("/rfid-events/<int:event_id>/alarm-timing", methods=["POST"])
@@ -410,11 +478,18 @@ def record_alarm_relay_timing(event_id):
 
     alarm_relay_activated_at_ms = data.get("alarm_relay_activated_at_ms")
     if not isinstance(alarm_relay_activated_at_ms, int):
-        return jsonify({"error": "Missing/invalid required field: alarm_relay_activated_at_ms"}), 400
+        return (
+            jsonify(
+                {"error": "Missing/invalid required field: alarm_relay_activated_at_ms"}
+            ),
+            400,
+        )
 
     conn = get_db_connection()
     try:
-        updated = monitoring_service.record_alarm_relay_timing(conn, event_id, alarm_relay_activated_at_ms)
+        updated = monitoring_service.record_alarm_relay_timing(
+            conn, event_id, alarm_relay_activated_at_ms
+        )
     finally:
         conn.close()
 
@@ -438,7 +513,12 @@ def deactivate_rfid_alarm():
         return key_error
 
     if not is_feature_enabled("monitoring"):
-        return jsonify({"error": f"{get_feature_label('monitoring')} is currently disabled"}), 403
+        return (
+            jsonify(
+                {"error": f"{get_feature_label('monitoring')} is currently disabled"}
+            ),
+            403,
+        )
 
     data, error = get_json_or_error()
     if error:

@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1900" height="1660" viewBox="0 0 1900 1660" role="img" aria-labelledby="title description">
+  <title id="title">Inventory and Borrow-Return Management System ERD</title>
+  <desc id="description">A clearer redraw of the relationships shown in the existing diagram. Each foreign key is marked with a relationship ID that matches the relationship list below.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke"/></marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #17212b; }
+      .title { font-size: 30px; font-weight: 700; }
+      .subtitle { font-size: 15px; fill: #526170; }
+      .card { fill: #ffffff; stroke: #bac6d1; stroke-width: 2; rx: 10; }
+      .head { fill: #e8f0f5; }
+      .headtext { font-size: 19px; font-weight: 700; }
+      .field { font-size: 14px; }
+      .type { font-size: 12px; fill: #657384; }
+      .key { font-size: 11px; font-weight: 700; fill: #ffffff; text-anchor: middle; dominant-baseline: central; }
+      .rel { fill: none; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrow); opacity: .94; }
+      .relid { font-size: 12px; font-weight: 700; fill: #ffffff; text-anchor: middle; dominant-baseline: central; }
+      .legend-title { font-size: 19px; font-weight: 700; }
+      .legend { font-size: 14px; }
+      .muted { fill: #657384; }
+    </style>
+  </defs>
+  <rect width="1900" height="1660" fill="#f5f8fa"/>
+  <text x="60" y="55" class="title">Inventory and Borrow-Return Management System</text>
+  <text x="60" y="82" class="subtitle">ERD redraw · follow the colored FK markers or match each relationship ID in the legend</text>
+
+  <!-- Connectors are routed first, behind the table cards. Arrows point from FK to referenced PK. -->
+  <g aria-label="Foreign-key relationships">
+    <path class="rel" stroke="#c23b3b" d="M420 211 H505 V628 H480"/>
+    <path class="rel" stroke="#9b59b6" d="M480 945 H535 V610 H480"/>
+    <path class="rel" stroke="#0b8f87" d="M480 690 H565 V1080 H650"/>
+    <path class="rel" stroke="#2878b5" d="M660 287 H615 V1080 H650"/>
+    <path class="rel" stroke="#dc7c16" d="M660 319 H580 V628 H480"/>
+    <path class="rel" stroke="#d04486" d="M660 351 H550 V628 H480"/>
+    <path class="rel" stroke="#2e8b57" d="M1160 223 H1240 V220 H1320"/>
+    <path class="rel" stroke="#cc9b00" d="M1160 255 H1270 V912 H1320"/>
+    <path class="rel" stroke="#5d68c5" d="M1320 342 H1290 V1048 H1080"/>
+  </g>
+
+  <!-- audit_log -->
+  <g>
+    <rect class="card" x="60" y="110" width="360" height="285"/>
+    <path class="head" d="M70 110 H410 Q420 110 420 120 V158 H60 V120 Q60 110 70 110 Z"/>
+    <text class="headtext" x="82" y="141">audit_log</text>
+    <text class="field" x="84" y="188">PK  id</text><text class="type" x="310" y="188">integer</text>
+    <circle cx="390" cy="211" r="13" fill="#c23b3b"/><text class="key" x="390" y="211">R1</text>
+    <text class="field" x="84" y="216">FK  staff_id</text><text class="type" x="310" y="216">integer, nullable</text>
+    <text class="field" x="84" y="244">action</text><text class="type" x="310" y="244">text</text>
+    <text class="field" x="84" y="272">target_table</text><text class="type" x="310" y="272">text</text>
+    <text class="field" x="84" y="300">target_id</text><text class="type" x="310" y="300">integer</text>
+    <text class="field" x="84" y="328">details</text><text class="type" x="310" y="328">text</text>
+    <text class="field" x="84" y="356">created_at</text><text class="type" x="310" y="356">timestamp</text>
+  </g>
+
+  <!-- staff -->
+  <g>
+    <rect class="card" x="60" y="570" width="420" height="490"/>
+    <path class="head" d="M70 570 H470 Q480 570 480 580 V618 H60 V580 Q60 570 70 570 Z"/>
+    <text class="headtext" x="82" y="601">staff</text>
+    <text class="field" x="84" y="650">PK  id</text><text class="type" x="330" y="650">integer</text>
+    <circle cx="450" cy="674" r="13" fill="#0b8f87"/><text class="key" x="450" y="674">R3</text>
+    <text class="field" x="84" y="680">FK  borrower_id</text><text class="type" x="330" y="680">integer, required</text>
+    <text class="field" x="84" y="710">username</text><text class="type" x="330" y="710">text</text>
+    <text class="field" x="84" y="740">password_hash</text><text class="type" x="330" y="740">text</text>
+    <text class="field" x="84" y="770">role</text><text class="type" x="330" y="770">text</text>
+    <text class="field" x="84" y="800">assigned_start</text><text class="type" x="330" y="800">date</text>
+    <text class="field" x="84" y="830">assigned_end</text><text class="type" x="330" y="830">date</text>
+    <text class="field" x="84" y="860">is_active</text><text class="type" x="330" y="860">integer</text>
+    <circle cx="450" cy="945" r="13" fill="#9b59b6"/><text class="key" x="450" y="945">R2</text>
+    <text class="field" x="84" y="950">FK  created_by_staff_id</text><text class="type" x="330" y="950">integer, nullable</text>
+    <text class="field" x="84" y="980">created_at</text><text class="type" x="330" y="980">timestamp</text>
+  </g>
+
+  <!-- transactions -->
+  <g>
+    <rect class="card" x="660" y="110" width="500" height="650"/>
+    <path class="head" d="M670 110 H1150 Q1160 110 1160 120 V158 H660 V120 Q660 110 670 110 Z"/>
+    <text class="headtext" x="682" y="141">transactions</text>
+    <text class="field" x="684" y="190">PK  id</text><text class="type" x="1005" y="190">integer</text>
+    <circle cx="1130" cy="223" r="13" fill="#2e8b57"/><text class="key" x="1130" y="223">R7</text>
+    <text class="field" x="684" y="226">FK  checkout_session_id</text><text class="type" x="1005" y="226">integer, nullable</text>
+    <circle cx="1130" cy="255" r="13" fill="#cc9b00"/><text class="key" x="1130" y="255">R8</text>
+    <text class="field" x="684" y="258">FK  tool_id</text><text class="type" x="1005" y="258">integer, required</text>
+    <circle cx="680" cy="287" r="13" fill="#2878b5"/><text class="key" x="680" y="287">R4</text>
+    <text class="field" x="710" y="290">FK  borrower_id</text><text class="type" x="1005" y="290">integer, required</text>
+    <circle cx="680" cy="319" r="13" fill="#dc7c16"/><text class="key" x="680" y="319">R5</text>
+    <text class="field" x="710" y="322">FK  borrowed_by_staff_id</text><text class="type" x="1005" y="322">integer, required</text>
+    <circle cx="680" cy="351" r="13" fill="#d04486"/><text class="key" x="680" y="351">R6</text>
+    <text class="field" x="710" y="354">FK  returned_by_staff_id</text><text class="type" x="1005" y="354">integer, nullable</text>
+    <text class="field" x="684" y="390">time_out</text><text class="type" x="1005" y="390">timestamp</text>
+    <text class="field" x="684" y="422">due_date</text><text class="type" x="1005" y="422">timestamp</text>
+    <text class="field" x="684" y="454">condition_out</text><text class="type" x="1005" y="454">text</text>
+    <text class="field" x="684" y="486">time_in</text><text class="type" x="1005" y="486">timestamp</text>
+    <text class="field" x="684" y="518">return_remarks</text><text class="type" x="1005" y="518">text</text>
+    <text class="field" x="684" y="550">status</text><text class="type" x="1005" y="550">text</text>
+  </g>
+
+  <!-- checkout_sessions -->
+  <g>
+    <rect class="card" x="1320" y="160" width="420" height="240"/>
+    <path class="head" d="M1330 160 H1730 Q1740 160 1740 170 V208 H1320 V170 Q1320 160 1330 160 Z"/>
+    <text class="headtext" x="1342" y="191">checkout_sessions</text>
+    <text class="field" x="1344" y="240">PK  id</text><text class="type" x="1580" y="240">integer</text>
+    <circle cx="1340" cy="342" r="13" fill="#5d68c5"/><text class="key" x="1340" y="342">R9</text>
+    <text class="field" x="1370" y="346">FK  borrower_id</text><text class="type" x="1580" y="346">integer, required</text>
+    <text class="field" x="1344" y="380">created_at</text><text class="type" x="1580" y="380">timestamp</text>
+  </g>
+
+  <!-- tools -->
+  <g>
+    <rect class="card" x="1320" y="850" width="420" height="420"/>
+    <path class="head" d="M1330 850 H1730 Q1740 850 1740 860 V898 H1320 V860 Q1320 850 1330 850 Z"/>
+    <text class="headtext" x="1342" y="881">tools</text>
+    <text class="field" x="1344" y="930">PK  id</text><text class="type" x="1580" y="930">integer</text>
+    <text class="field" x="1344" y="962">tool_id</text><text class="type" x="1580" y="962">text</text>
+    <text class="field" x="1344" y="994">name</text><text class="type" x="1580" y="994">text</text>
+    <text class="field" x="1344" y="1026">barcode_id</text><text class="type" x="1580" y="1026">text</text>
+    <text class="field" x="1344" y="1058">rfid_id</text><text class="type" x="1580" y="1058">text</text>
+    <text class="field" x="1344" y="1090">category</text><text class="type" x="1580" y="1090">text</text>
+    <text class="field" x="1344" y="1122">status</text><text class="type" x="1580" y="1122">text</text>
+    <text class="field" x="1344" y="1154">condition</text><text class="type" x="1580" y="1154">text</text>
+    <text class="field" x="1344" y="1186">acquired_date</text><text class="type" x="1580" y="1186">date</text>
+    <text class="field" x="1344" y="1218">last_calibrated</text><text class="type" x="1580" y="1218">timestamp</text>
+    <text class="field" x="1344" y="1250">notes · created_at</text><text class="type" x="1580" y="1250">text · timestamp</text>
+  </g>
+
+  <!-- borrowers -->
+  <g>
+    <rect class="card" x="650" y="1000" width="430" height="360"/>
+    <path class="head" d="M660 1000 H1070 Q1080 1000 1080 1010 V1048 H650 V1010 Q650 1000 660 1000 Z"/>
+    <text class="headtext" x="672" y="1031">borrowers</text>
+    <text class="field" x="674" y="1080">PK  id</text><text class="type" x="930" y="1080">integer</text>
+    <text class="field" x="674" y="1112">name</text><text class="type" x="930" y="1112">text</text>
+    <text class="field" x="674" y="1144">barcode_id</text><text class="type" x="930" y="1144">text</text>
+    <text class="field" x="674" y="1176">batch · department</text><text class="type" x="930" y="1176">integer · text</text>
+    <text class="field" x="674" y="1208">borrower_type</text><text class="type" x="930" y="1208">text</text>
+    <text class="field" x="674" y="1240">is_active · is_restricted</text><text class="type" x="930" y="1240">integer</text>
+    <text class="field" x="674" y="1272">restriction_reason</text><text class="type" x="930" y="1272">text</text>
+    <text class="field" x="674" y="1304">created_at</text><text class="type" x="930" y="1304">timestamp</text>
+  </g>
+
+  <!-- Relationship key -->
+  <rect x="60" y="1410" width="1680" height="205" rx="10" fill="#ffffff" stroke="#bac6d1" stroke-width="2"/>
+  <text class="legend-title" x="84" y="1447">Relationship key · N:1 means many source rows point to one referenced row</text>
+  <g class="legend">
+    <text x="90" y="1482"><tspan fill="#c23b3b" font-weight="700">R1 · N:1</tspan><tspan> audit_log.staff_id  →  staff.id</tspan></text>
+    <text x="90" y="1512"><tspan fill="#9b59b6" font-weight="700">R2 · N:1</tspan><tspan> staff.created_by_staff_id  →  staff.id (self-reference)</tspan></text>
+    <text x="90" y="1542"><tspan fill="#0b8f87" font-weight="700">R3 · N:1</tspan><tspan> staff.borrower_id  →  borrowers.id</tspan></text>
+    <text x="90" y="1572"><tspan fill="#2878b5" font-weight="700">R4 · N:1</tspan><tspan> transactions.borrower_id  →  borrowers.id</tspan></text>
+    <text x="930" y="1482"><tspan fill="#dc7c16" font-weight="700">R5 · N:1</tspan><tspan> transactions.borrowed_by_staff_id  →  staff.id</tspan></text>
+    <text x="930" y="1512"><tspan fill="#d04486" font-weight="700">R6 · N:1</tspan><tspan> transactions.returned_by_staff_id  →  staff.id</tspan></text>
+    <text x="930" y="1542"><tspan fill="#2e8b57" font-weight="700">R7 · N:1</tspan><tspan> transactions.checkout_session_id  →  checkout_sessions.id</tspan></text>
+    <text x="930" y="1572"><tspan fill="#cc9b00" font-weight="700">R8 · N:1</tspan><tspan> transactions.tool_id  →  tools.id</tspan></text>
+    <text x="90" y="1602"><tspan fill="#5d68c5" font-weight="700">R9 · N:1</tspan><tspan> checkout_sessions.borrower_id  →  borrowers.id</tspan></text>
+  </g>
+  <text class="subtitle" x="60" y="1640">SQLite internal tables (sqlite_sequence / sqlite_stat*) omitted; they are not application entities.</text>
+</svg>

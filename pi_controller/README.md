@@ -8,9 +8,12 @@ directly with the fixed UHF RFID Reader Antenna and the tool room's
 HF/NFC Reader/Writer, and only communicates with the web app over three
 HTTP endpoints (`routes/monitoring.py` in the main app):
 
-- `POST /api/v1/rfid-events` - reports one de-duplicated tagged-tool
-  detection. The application classifies it (authorized / unauthorized /
+- `POST /api/v1/rfid-events` - reports the first tagged-tool detection
+  immediately. The application classifies it (authorized / unauthorized /
   unknown_tag) and tells this controller whether to activate the alarm.
+- `POST /api/v1/rfid-events/<id>/rssi-peak` - after the configured cooldown,
+  reports the strongest RSSI sample observed for that event. This is
+  best-effort and does not delay detection or alarm activation.
 - `POST /api/v1/rfid-events/deactivate` - reports a Master Key Card tap.
   The application confirms the card belongs to an admin and clears the
   alarm state; only then does this controller de-energize the relay.
@@ -47,10 +50,9 @@ set in `.env`:
   `rcp_protocol.py`), confirmed against the reader's own protocol
   specification ("MM Version Reader Control Protocol_v1.2.pdf", bundled
   with its SDK) and cross-checked against the SDK's Java reference
-  client for the real connection defaults. The protocol is identical
-  regardless of transport (USB/RS485/network all carry identical RCP
-  frames per that specification); this project simply had no need to
-  parse it directly until the network path required it.
+  client for the real connection defaults. RCP tag frames include RSSI,
+  which the network transport forwards as signed dBm. USB-HID emits only
+  the tag ID, so RSSI remains NULL in that mode.
 
 Either way, the Master Key Card reader (ACR122U) uses PC/SC (`pyscard`),
 since it is a standard smart-card reader with a documented APDU

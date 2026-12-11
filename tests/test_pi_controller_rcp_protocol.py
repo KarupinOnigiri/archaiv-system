@@ -42,6 +42,22 @@ def test_extract_tag_id_returns_the_epc_as_uppercase_hex():
     assert tag_id == "E2003411B802011383258566"
 
 
+def test_extract_rssi_dbm_decodes_the_signed_reader_value():
+    frames, _ = rcp_protocol.parse_frames(_spec_tag_response_frame())
+    cid1, rtn, info = frames[0]
+    assert rcp_protocol.extract_rssi_dbm(cid1, rtn, info) == -55
+
+
+def test_extract_rssi_dbm_ignores_out_of_range_values_and_non_tag_frames():
+    assert (
+        rcp_protocol.extract_rssi_dbm(
+            rcp_protocol.CID1_READ_UII, 0x02, b"\x00\x30\x00\x01\x7f"
+        )
+        is None
+    )
+    assert rcp_protocol.extract_rssi_dbm(0x50, 0x02, b"\x00\x30\x00\xc9") is None
+
+
 def test_parse_frames_handles_a_frame_split_across_two_reads():
     frame_bytes = _spec_tag_response_frame()
     frames1, buffer = rcp_protocol.parse_frames(frame_bytes[:5])
@@ -83,7 +99,10 @@ def test_parse_frames_leaves_an_incomplete_trailing_frame_in_the_buffer():
 
 def test_extract_tag_id_ignores_non_tag_frames():
     # Section 4.1.3's "Response" (STC/RTC summary, RTN=0x00) carries no EPC.
-    assert rcp_protocol.extract_tag_id(rcp_protocol.CID1_READ_UII, 0x00, b"\x00\x27\x27") is None
+    assert (
+        rcp_protocol.extract_tag_id(rcp_protocol.CID1_READ_UII, 0x00, b"\x00\x27\x27")
+        is None
+    )
     # A different CID1 entirely (e.g. some other command's response).
     assert rcp_protocol.extract_tag_id(0x50, 0x02, b"\x1a") is None
 
